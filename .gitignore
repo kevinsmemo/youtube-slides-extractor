@@ -1,0 +1,4 @@
+.DS_Store
+store/dist/
+store/dist-dev/
+store/*.zip

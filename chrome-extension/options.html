@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>YouTube Slides Extractor</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f6fa;--surface:#fff;--soft:#eef3fb;--fg:#182230;--muted:#5b677a;--border:#dce3ed;--accent:#2563eb;--good:#057a55;--good-bg:#ecfdf5;--warn:#b45309;--warn-bg:#fffbeb;--bad:#be123c;--bad-bg:#fff1f2}
+@media(prefers-color-scheme:dark){:root{--bg:#11161f;--surface:#1a222f;--soft:#222e40;--fg:#e6ecf5;--muted:#98a6bc;--border:#2c384b;--accent:#60a5fa;--good:#6ee7b7;--good-bg:rgba(16,185,129,.14);--warn:#fcd34d;--warn-bg:rgba(245,158,11,.14);--bad:#fda4af;--bad-bg:rgba(244,63,94,.14)}}
+*{box-sizing:border-box}
+::selection{background:var(--accent);color:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--fg);accent-color:var(--accent);font:14px/1.6 system-ui,-apple-system,sans-serif}
+main{max-width:600px;margin:0 auto;padding:32px 20px 48px}
+header{display:flex;gap:12px;align-items:baseline;justify-content:space-between;margin-bottom:16px}
+h1{font-size:20px;letter-spacing:-.01em;line-height:1.3;margin:0}
+h2{font-size:16px;line-height:1.4;margin:0}
+p{margin:0}
+.muted{color:var(--muted);font-size:13px}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:20px;margin-bottom:12px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.spread{justify-content:space-between}
+.stack{display:grid;gap:12px}
+.item{display:flex;align-items:center;justify-content:space-between;gap:12px 16px;flex-wrap:wrap}
+.item>:first-child{flex:1;min-width:200px}
+.item strong{font-weight:600}
+.badge{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:600;color:var(--muted);background:var(--soft);white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+.badge[data-tone=good]{color:var(--good);background:var(--good-bg)}
+.badge[data-tone=warn]{color:var(--warn);background:var(--warn-bg)}
+.badge[data-tone=bad]{color:var(--bad);background:var(--bad-bg)}
+button,select{font:inherit;color:var(--fg);border:1px solid var(--border);border-radius:8px;background:var(--surface)}
+button{cursor:pointer;padding:7px 14px;font-weight:500;white-space:nowrap;transition:background .15s,border-color .15s}
+button:hover:not(:disabled){background:var(--soft)}
+button:disabled{opacity:.45;cursor:default}
+select{padding:6px 8px;background:var(--bg)}
+.primary{background:#2563eb;color:#fff;border-color:#2563eb}
+.primary:hover:not(:disabled){background:#1d4ed8}
+.danger:hover:not(:disabled){color:var(--bad);background:var(--bad-bg)}
+a{color:var(--accent);font-weight:500;text-decoration:none;text-underline-offset:3px}
+a:hover{text-decoration:underline}
+:is(button,a,input,select,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.field{display:block;width:100%;min-width:0;border:1px solid var(--border);border-radius:8px;padding:8px 12px;background:var(--bg);color:var(--fg);font:inherit}
+.field::placeholder{color:var(--muted);opacity:1}
+.check{display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer}
+summary{cursor:pointer;font-weight:600;font-size:15px;border-radius:6px}
+#advanced>h2{margin-bottom:16px}
+.sub>summary{font-size:13px;font-weight:500;color:var(--muted)}
+.sub[open]>summary{margin-bottom:12px}
+.tools>*+*{border-top:1px solid var(--border);margin-top:16px;padding-top:16px}
+.message{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;color:var(--muted)}
+.message:empty,#candidateList:empty{display:none}
+.message[data-error=true]{color:var(--bad)}
+[hidden]{display:none!important}
+@media(max-width:520px){main{padding:20px 14px}.panel{padding:16px}}
+</style></head>
+<body><main>
+<header><h1>YouTube Slides Extractor</h1><span class="muted" id="version"></span></header>
+<section class="panel row"><a href="meeting.html" target="_blank" rel="noopener">開啟視訊會議擷取 ↗</a><span class="muted">分享瀏覽器分頁或桌面應用程式視窗</span></section>
+
+<section class="panel stack" id="connectedCard" aria-labelledby="syncHeading" hidden>
+  <div class="row spread">
+    <h2 id="syncHeading">Google Drive</h2>
+    <span class="badge" id="connectionBadge" role="status"><span class="dot"></span><span id="connectionLabel">讀取中…</span></span>
+  </div>
+  <div class="item">
+    <div>
+      <div><strong id="folderName"></strong> <a id="folderLink" target="_blank" rel="noopener noreferrer">開啟</a></div>
+      <div class="muted" id="syncSummary"></div>
+    </div>
+    <div class="row">
+      <button id="reauthMain" type="button" hidden>重新授權</button>
+      <button class="primary" id="sync" type="button" disabled>立即同步</button>
+    </div>
+  </div>
+  <div class="message" id="result" role="status"></div>
+  <div class="message" id="health" role="status"></div>
+</section>
+
+<section class="panel stack" id="loginCard" aria-labelledby="loginHeading" hidden>
+  <h2 id="loginHeading">連接 Google Drive</h2>
+  <p class="muted">登入後會自動找到你的「YouTube Slides」資料夾。不登入也能截圖和匯出 ZIP。</p>
+  <div><button class="primary" id="login" type="button" disabled>使用 Google 帳號登入</button></div>
+  <div class="stack" id="noFolderChoices" hidden>
+    <div class="message" id="noFolderMessage"></div>
+    <div class="stack" id="candidateList"></div>
+    <div><button id="createNew" type="button">建立新資料夾</button></div>
+  </div>
+  <details class="sub">
+    <summary>改用其他資料夾</summary>
+    <div class="stack">
+      <input class="field" id="folder" aria-label="Google Drive 資料夾網址或 ID" placeholder="Google Drive 資料夾網址或 ID" autocomplete="off">
+      <label class="check"><input type="checkbox" id="confirm">同意授權存取完整 Google Drive</label>
+      <div><button id="connectExisting" type="button" disabled>連接</button></div>
+    </div>
+  </details>
+  <div class="message" id="loginResult" role="status"></div>
+</section>
+
+<section class="panel stack" aria-label="本機快取">
+  <div class="item">
+    <div><strong>本機快取</strong><div class="muted" id="cacheSummary">讀取中…</div></div>
+    <button id="clearCache" type="button" disabled>清理</button>
+  </div>
+  <div class="message" id="cacheResult" role="status"></div>
+</section>
+
+<section class="panel" id="advanced">
+  <h2>進階</h2>
+  <div class="tools">
+    <div class="stack" id="connectionRow" hidden>
+      <div class="item">
+        <div><strong>連線</strong><div class="muted" id="checkedAt"></div></div>
+        <div class="row">
+          <button id="verify" type="button" disabled>檢查</button>
+          <button id="reauth" type="button" disabled>重新授權</button>
+          <button class="danger" id="logout" type="button" disabled>登出</button>
+        </div>
+      </div>
+      <details class="sub" id="switchRow">
+        <summary>更換同步資料夾</summary>
+        <div class="stack">
+          <p class="muted">目前的資料夾必須是空的，而且沒有待同步的圖片。</p>
+          <input class="field" id="switchFolder" aria-label="新資料夾網址或 ID" placeholder="新資料夾網址或 ID" autocomplete="off">
+          <label class="check"><input type="checkbox" id="switchConfirm">同意授權存取完整 Google Drive</label>
+          <div><button id="switchConnect" type="button" disabled>更換</button></div>
+        </div>
+      </details>
+      <div class="message" id="advResult" role="status"></div>
+    </div>
+
+    <div class="stack" id="indexRow" hidden>
+      <div class="item">
+        <div><strong>重建雲端索引</strong><div class="muted">影片清單缺漏或張數不對時使用</div></div>
+        <button id="rebuildIndex" type="button" disabled>重建</button>
+      </div>
+      <div class="message" id="rebuildResult" role="status"></div>
+    </div>
+
+    <div class="stack">
+      <div class="item">
+        <div><strong>操作導覽</strong><div class="muted">逐步介紹 YouTube 頁面上的按鈕與面板</div></div>
+        <button id="replayTour" type="button">重看</button>
+      </div>
+      <div class="message" id="tourResult" role="status"></div>
+    </div>
+
+    <div class="stack">
+      <div class="item">
+        <div><strong>套件更新</strong><div class="muted"><a href="https://github.com/kevinsmemo/youtube-slides-extractor/archive/refs/heads/main.zip" target="_blank" rel="noopener noreferrer">下載最新版 ZIP</a></div></div>
+        <button id="checkUpdate" type="button">檢查更新</button>
+      </div>
+      <div class="message" id="updateResult" role="status"></div>
+    </div>
+
+    <details class="sub">
+      <summary>本機 API / MCP 連線</summary>
+      <div class="stack">
+        <p class="muted">先執行 local_bridge.py，再貼上它的金鑰。</p>
+        <input id="bridgeToken" class="field" type="password" aria-label="本機橋接金鑰" placeholder="本機橋接金鑰" autocomplete="off">
+        <div class="row"><button id="bridgeEnable" type="button">啟用</button><button id="bridgeDisable" type="button">停用</button><button id="bridgeCheck" type="button">檢查</button></div>
+        <div id="bridgeStatus" class="message" role="status"></div>
+      </div>
+    </details>
+  </div>
+</section>
+</main><script src="options.js"></script></body></html>
