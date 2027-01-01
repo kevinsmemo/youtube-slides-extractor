@@ -1692,6 +1692,7 @@
     return {rows,keys};
   }
   function queueHistoryWrite(id,row){
+    if(!historyReady)void ensureHistory();
     pendingHistory.set(id,{videoId:id,...row});
     if(historyFlushTimer!==null)return;
     historyFlushTimer=setTimeout(()=>{historyFlushTimer=null;void flushHistoryWrites();},750);
@@ -1713,6 +1714,11 @@
       historyFlushBusy=false;
       if(pendingHistory.size&&historyFlushTimer===null)historyFlushTimer=setTimeout(()=>{historyFlushTimer=null;void flushHistoryWrites();},2000);
     }
+  }
+  let historyLoad=null;
+  function ensureHistory(){
+    if(!historyLoad)historyLoad=initializeHistory();
+    return historyLoad;
   }
   async function initializeHistory(){
     try{
@@ -2185,8 +2191,21 @@
     item.badge.title='已記錄 '+r.count+' 張投影片（本機索引）';
     if(!r.title){const title=cardTitle(anchor,id);if(title)storeRecord(id,r.count,title,r.updatedAt);}
   }
+  const visibleThumbnails=new Set();
+  let thumbnailObserver=null;
+  function watchThumbnail(anchor){
+    if(!anchor?.isConnected)return;
+    if(!thumbnailObserver||visibleThumbnails.has(anchor))paintBadge(anchor);
+    else thumbnailObserver.observe(anchor);
+  }
   function flushBadges(){
     badgeTimer=null;const roots=[...badgeRoots];badgeRoots.clear();
+    if(retired||document.hidden)return;
+    for(const anchor of visibleThumbnails){
+      if(anchor.isConnected)continue;
+      thumbnailObserver?.unobserve(anchor);
+      visibleThumbnails.delete(anchor);
+    }
     // Remove records whose cards were recycled or detached; avoid retaining DOM.
     for(const [anchor] of badgeRecords)if(!anchor.isConnected)removeBadge(anchor);
     const hasRecords=positiveHistoryCount>0;
@@ -2198,9 +2217,10 @@
       for(const el of root.querySelectorAll?.(badgeSelector)||[])anchors.add(badgeTarget(el));
     }
     if(roots.includes(document))for(const [anchor] of badgeRecords)anchors.add(anchor);
-    for(const anchor of anchors)paintBadge(anchor);
+    for(const anchor of anchors)watchThumbnail(anchor);
   }
   function queueBadgeScan(root){
+    if(document.hidden||retired)return;
     const hasRecords=positiveHistoryCount>0;
     if(!hasRecords&&!badgeRecords.size)return;
     if(root===document||badgeRoots.size>=80){badgeRoots.clear();badgeRoots.add(document);}
@@ -2211,9 +2231,24 @@
     const css=document.createElement('style');
     css.textContent='.'+badgeClass+'{position:absolute;left:5px;bottom:5px;z-index:3;padding:3px 7px;border-radius:5px;background:rgba(29,78,216,.94);color:white;font:600 11px/1.4 system-ui;pointer-events:none;white-space:nowrap;max-width:calc(100% - 10px);overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}';
     (document.head||document.documentElement).append(css);
+    if(typeof IntersectionObserver==='function'){
+      thumbnailObserver=new IntersectionObserver(entries=>{
+        if(document.hidden||retired)return;
+        for(const {target,isIntersecting} of entries){
+          if(isIntersecting&&target.isConnected){
+            visibleThumbnails.add(target);
+            paintBadge(target);
+          }else{
+            visibleThumbnails.delete(target);
+            removeBadge(target);
+          }
+        }
+      });
+    }
     if(typeof MutationObserver==='function'){
       badgeObserver=new MutationObserver(records=>{
-        if(!retired&&!host.isConnected)syncPillMode();
+        if(retired||document.hidden)return;
+        if(!host.isConnected)syncPillMode();
         // No work for unindexed users. Ignore our own overlay mutations.
         if(!badgeRecords.size&&positiveHistoryCount===0)return;
         for(const m of records){
@@ -2222,8 +2257,23 @@
           if([...m.removedNodes].some(n=>n.nodeType===1&&!n.classList?.contains(badgeClass)))queueBadgeScan(m.target);
         }
       });
-      badgeObserver.observe(document.body||document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['href']});
     }
+    function trackVisibleThumbnails(){
+      if(retired)return;
+      if(document.hidden){
+        badgeObserver?.disconnect();
+        thumbnailObserver?.disconnect();
+        visibleThumbnails.clear();
+        badgeRoots.clear();
+        clearTimeout(badgeTimer);badgeTimer=null;
+        for(const anchor of badgeRecords.keys())removeBadge(anchor);
+        return;
+      }
+      badgeObserver?.observe(document.body||document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['href']});
+      queueBadgeScan(document);
+    }
+    document.addEventListener('visibilitychange',trackVisibleThumbnails,{signal:pageEvents.signal});
+    trackVisibleThumbnails();
     chrome.storage.onChanged.addListener((changes,area)=>{
       if(area!=='local')return;
       let countsChanged=false,changed=false;
@@ -2623,14 +2673,28 @@
     if(chrome.runtime?.id||retired)return;
     retired=true;
     pageEvents.abort();clearTimeout(readyTimer);syncPanelTimer();
-    badgeObserver?.disconnect();clearTimeout(badgeTimer);
+    badgeObserver?.disconnect();thumbnailObserver?.disconnect();visibleThumbnails.clear();clearTimeout(badgeTimer);
     for(const anchor of badgeRecords.keys())removeBadge(anchor);
     stop();hideCropEditor();hideCropPreview();closeLightbox();endTour(false);
     host.remove();
   });
-  wireCropEditor();installBadgeLayer();syncPillMode();const jobPrefsReady=loadPrefs();void initializeHistory();watchPage();
+  wireCropEditor();installBadgeLayer();syncPillMode();const jobPrefsReady=loadPrefs();watchPage();
   route();update();
   const jobFolderReady=initFolder();
   void Promise.allSettled([jobPrefsReady,jobFolderReady]).then(probeCaptureJob).finally(onPageReady);
-  setTimeout(()=>{void quickHistorySync();},1400);
+  // Defer background tabs without delaying capture jobs or their local writes.
+  let quickStarted=false,quickTimer=null;
+  function loadVisibleHistory(){
+    if(document.hidden||retired)return;
+    void ensureHistory();
+    if(quickStarted||quickTimer!==null)return;
+    quickTimer=setTimeout(()=>{
+      quickTimer=null;
+      if(retired||document.hidden)return;
+      quickStarted=true;
+      void quickHistorySync();
+    },1400);
+  }
+  document.addEventListener('visibilitychange',loadVisibleHistory,{signal:pageEvents.signal});
+  loadVisibleHistory();
 })();

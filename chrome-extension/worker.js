@@ -53,7 +53,20 @@ function normalizeHistoryRow(v){
  return {videoId:v.videoId,count:v.count,title:typeof v.title==='string'?v.title.slice(0,350):'',updatedAt:Number.isFinite(v.updatedAt)&&v.updatedAt>0?Math.min(v.updatedAt,Date.now()+60000):0,...(folderId?{folderId}:{})};
 }
 function historyStorageKey(id){return HISTORY_PREFIX+id;}
-async function historySnapshot(){
+// All tabs in this profile read the same history. Never retain a rejected read.
+let sharedHistory=null;
+function historySnapshot(){
+ if(!sharedHistory){
+  const read=readHistorySnapshot();
+  sharedHistory=read;
+  read.catch(()=>{if(sharedHistory===read)sharedHistory=null;});
+ }
+ return sharedHistory;
+}
+chrome.storage.onChanged?.addListener((changes,area)=>{
+ if(area==='local'&&Object.keys(changes).some(key=>key===HISTORY_LIST_KEY||key.startsWith(HISTORY_PREFIX)))sharedHistory=null;
+});
+async function readHistorySnapshot(){
  // Read only the history keyset; do not deserialize unrelated cloud index/health data.
  const manifest=await chrome.storage.local.get(HISTORY_LIST_KEY);
  const ids=Array.isArray(manifest[HISTORY_LIST_KEY])?manifest[HISTORY_LIST_KEY].filter(v=>ID.test(v)):null;
@@ -83,7 +96,10 @@ async function historyUpsert(rows){
   previous[key]=result;
  }
  if(!Array.isArray(previous[HISTORY_LIST_KEY])||allIds.size!==storedIds.length)updates[HISTORY_LIST_KEY]=[...allIds];
- if(Object.keys(updates).length)await chrome.storage.local.set(updates);
+ if(Object.keys(updates).length){
+  await chrome.storage.local.set(updates);
+  sharedHistory=null;
+ }
  return merged;
 }
 async function updateHealth(patch){const old=(await chrome.storage.local.get('syncHealth')).syncHealth||{};await chrome.storage.local.set({syncHealth:{...old,...patch}});}
@@ -688,7 +704,17 @@ async function saveNotes(m){
  return {saved:true,synced:true};
 }
 async function index(){return cloudIndex(false,false);}
-async function indexQuick(){return cloudIndex(false,true);}
+// Share only overlapping startup reads. A later queue operation (e.g. logout)
+ // must keep its position relative to subsequent reads.
+let quickRead=null;
+function indexQuick(){
+ if(quickRead&&quickRead.tail===serial&&quickRead.writes===writeSerial)return quickRead.result;
+ const result=queue(()=>cloudIndex(false,true));
+ quickRead={result,tail:serial,writes:writeSerial};
+ const release=()=>{if(quickRead?.result===result)quickRead=null;};
+ result.then(release,release);
+ return result;
+}
 async function rebuildIndex(){return cloudIndex(true,false);}
 // Suspend cloud-specific work on logout, without deleting locally captured PNGs.
 const CLOUD_DIRTY_KEYS=['indexDirtyIds','indexDirtyFirstAt','indexDirtyLastAt','indexRetryAt'];
@@ -1116,7 +1142,7 @@ chrome.runtime.onMessage.addListener((m,sender,reply)=>{
  case 'list':data=await queue(()=>catalog(m.videoId));break;
  case 'get':data=await get(m);break;
  case 'index':data=await queue(index);break;
- case 'indexQuick':data=await queue(indexQuick);break;
+ case 'indexQuick':data=await indexQuick();break;
  case 'historySnapshot':data=await historySnapshot();break;
  case 'historyUpsert':data=await queueWrite(()=>historyUpsert(m.rows));break;
 
