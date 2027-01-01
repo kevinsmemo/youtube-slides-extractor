@@ -42,11 +42,23 @@ ctx.json=async(t,path,opts)=>{
  ctx.config=async()=>({root:c.root,scope:'https://www.googleapis.com/auth/drive'});
  ctx.ALL_SCOPE='https://www.googleapis.com/auth/drive';
  ctx.auth=async()=>'t';
+ ctx.namedIndexFile=async()=>({id:'request',version:'1'});
  ctx.dailyMeta=async(t,id)=>id===c.root?{id:c.root,ownedByMe:true,shared:false,trashed:false,mimeType:'folder'}:dir;
  ctx.dailyRead=async(t,cfg,name)=>name==='yutinghao-public-request.txt'?req:null;
  ctx.chrome.storage={local:{get:async()=>({indexDirtyIds:[req.videoId]})}};
  ctx.syncCloudIndex=async force=>{assert.equal(force,true);flushed++;};
  ctx.uploadTextFile=async(t,cfg,name,mime,body)=>{uploaded={name,body:JSON.parse(body)};};
+ const activeRead=ctx.dailyRead;
+ let reads=0,cache={};
+ ctx.chrome.storage.local.get=async()=>({...cache,indexDirtyIds:[req.videoId]});
+ ctx.chrome.storage.local.set=async data=>Object.assign(cache,data);
+ ctx.dailyRead=async()=>{reads++;return {...req,issued:req.issued-1000};};
+ await ctx.dailyPoll();
+ await ctx.dailyPoll();
+ assert.equal(reads,1);
+ assert.equal(uploaded,null);
+ ctx.namedIndexFile=async()=>({id:'request',version:'2'});
+ ctx.dailyRead=activeRead;
  await ctx.dailyPoll();
  assert.equal(flushed,1);
  assert.equal(uploaded.name,'yutinghao-public-result.txt');
@@ -63,6 +75,7 @@ ctx.json=async(t,path,opts)=>{
  assert.equal((await ctx.namedIndexFile('t',c,'INDEX.md')).id,'handoff_1');
  mockMime='application/json';
  assert.equal((await ctx.namedIndexFile('t',c,'index.json')).id,'handoff_1');
+ mockMime='text/plain';
  // Batch mode: processes valid items and isolates per-item failures in a single poll.
  const batchReq={issued:req.issued,channel:req.channel,batch:[{videoId:req.videoId,folderId:req.folderId,count:req.count},{videoId:'bad_id',folderId:req.folderId,count:1}]};
  dir.permissions=[];

@@ -124,7 +124,7 @@ async function auth(c,useCache=false){
  authVerifyCache.set(t,{owner:who,expires:Date.now()+VIDEO_DIR_TTL});
  return t;
 }
-async function list(t,q){let out=[],page;do{const p=new URLSearchParams({q:"trashed = false and ("+q+")",fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,trashed,appProperties)',pageSize:'1000',spaces:'drive'});if(page)p.set('pageToken',page);const r=await json(t,'/files?'+p);out.push(...(r.files||[]));page=r.nextPageToken;}while(page);return out;}
+async function list(t,q){let out=[],page;do{const p=new URLSearchParams({q:"trashed = false and ("+q+")",fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,version,parents,trashed,appProperties)',pageSize:'1000',spaces:'drive'});if(page)p.set('pageToken',page);const r=await json(t,'/files?'+p);out.push(...(r.files||[]));page=r.nextPageToken;}while(page);return out;}
 async function children(t,parent,extra){return list(t,qstr(parent)+' in parents'+(extra?' and '+extra:''));}
 async function folder(t,parent,name,create=false){const matches=await children(t,parent,"mimeType = "+qstr(FOLDER)+" and name = "+qstr(name));if(matches.length>1)throw Error('重複資料夾 '+name+'；請至 Drive 整理');if(matches[0])return matches[0].id;if(!create)return null;const f=await json(t,'/files?fields=id,name',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,mimeType:FOLDER,parents:[parent]})});return f.id;}
 async function checkRoot(t,c,useCache=false){
@@ -1093,7 +1093,7 @@ chrome.runtime.onMessage.addListener((m,sender,reply)=>{
  case 'bridgeSettings':data=await bridgeSettings();break;
  case 'bridgeSet':data=await bridgeSet(m);break;
  case 'bridgePoll':await bridgePoll();data=await bridgeSettings();break;
- case 'panelJobSubmit':data=await jobSubmit({url:m.url,mode:m.mode,interval:m.interval,format:m.format});jobArm();data={id:data.id,state:data.state};break;
+ case 'panelJobSubmit':data=await jobSubmit({url:m.url,mode:m.mode,interval:m.interval,format:m.format});data={id:data.id,state:data.state};break;
  case 'panelJobList':data=(await jobRead()).filter((j,i,all)=>!JOB_FINAL.has(j.state)||i>=all.length-12).reverse().map(({id,videoId,title,state,progress,count,error})=>({id,videoId,title,state,progress,count,error}));break;
  case 'panelJobCancel':data=await jobCancelQueued(m.jobId);break;
  case 'jobClaim':data=await jobClaim(sender);break;

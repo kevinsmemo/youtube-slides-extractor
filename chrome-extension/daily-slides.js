@@ -22,8 +22,8 @@ async function dailyMeta(t,id){
  return json(t,'/files/'+encodeURIComponent(id)+'?fields=id,name,ownedByMe,shared,trashed,parents,mimeType,appProperties,modifiedTime,permissions(type,role,allowFileDiscovery)');
 }
 
-async function dailyRead(t,c,name){
- const f=await namedIndexFile(t,c,name);
+async function dailyRead(t,c,name,listedFile){
+ const f=listedFile||await namedIndexFile(t,c,name);
  if(!f)return null;
  const m=await dailyMeta(t,f.id);
  if(!m.ownedByMe||m.shared||m.trashed||m.parents?.length!==1||m.parents[0]!==c.root||
@@ -85,10 +85,23 @@ async function dailyPoll(){
  if(c?.root!==DAILY_ROOT)return;
  if(c.scope!==ALL_SCOPE)throw Error('無法列出非擴充套件建立的檔案，停止公開');
  const t=await auth(c);
+ // Another device can request an older episode. Skip only a known expired Drive revision.
+ const file=await namedIndexFile(t,c,DAILY_REQUEST);
+ if(!file)return;
+ const revision=file.version ? [c.owner,c.root,file.id,file.version].join(':') : null;
+ if(revision){
+  const {expiredDailyRequest}=await chrome.storage.local.get('expiredDailyRequest');
+  if(expiredDailyRequest?.revision===revision&&Date.now()>=expiredDailyRequest.until)return;
+ }
  const root=await dailyMeta(t,c.root);
  if(root.id!==DAILY_ROOT||!root.ownedByMe||root.shared||root.trashed||root.mimeType!==FOLDER)throw Error('投影片根目錄必須為私人自有資料夾');
- const req=await dailyRead(t,c,DAILY_REQUEST);
- if(!req||Date.now()/1000-req.issued>=900)return;
+ const req=await dailyRead(t,c,DAILY_REQUEST,file);
+ if(!req)return;
+ const until=Number(req.issued)*1000+900000;
+ if(Date.now()>=until){
+  if(revision&&Number.isSafeInteger(req.issued))await chrome.storage.local.set({expiredDailyRequest:{revision,until}});
+  return;
+ }
  const reply=await dailyRead(t,c,DAILY_RESULT);
  // Batch mode lets one-off backfills process multiple public episodes in a single 5-min alarm tick.
  if(Array.isArray(req.batch)){

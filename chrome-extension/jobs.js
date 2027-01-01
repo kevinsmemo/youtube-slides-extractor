@@ -17,7 +17,12 @@ async function jobWrite(rows){await chrome.storage.local.set({[JOB_KEY]:rows});}
 function jobChange(j,state,extra={}){Object.assign(j,extra,{state,updatedAt:Date.now()});}
 async function jobNext(rows){
  if(rows.some(j=>JOB_ACTIVE.has(j.state)))return;
- const j=rows.find(j=>j.state==='queued');if(!j)return;
+ const j=rows.find(j=>j.state==='queued');
+ if(!j){
+  await chrome.alarms.clear(JOB_ALARM);
+  return;
+ }
+ await jobArm();
  jobChange(j,'opening',{error:'',tabId:null});await jobWrite(rows);
  try{
   // Allocate the tab before navigation so the content script can reliably claim it.
@@ -38,6 +43,8 @@ async function jobSubmit(m){return jobQueue(async()=>{
  const j={id:crypto.randomUUID(),videoId,url:'https://www.youtube.com/watch?v='+videoId,mode,interval,format,state:'queued',progress:0,count:0,createdAt:Date.now(),updatedAt:Date.now(),tabId:null};
  if(bridgeId)j.bridgeId=bridgeId;
  rows.push(j);while(rows.length>100){const i=rows.findIndex(x=>JOB_FINAL.has(x.state));if(i<0)break;rows.splice(i,1);}
+ // Arm before persisting the first job so a worker shutdown cannot strand the queue.
+ await jobArm();
  await jobWrite(rows);await jobNext(rows);return j;
 });}
 async function jobClaim(sender){return jobQueue(async()=>{
@@ -61,10 +68,12 @@ async function jobReport(m,sender){return jobQueue(async()=>{
 async function jobCancelQueued(id){return jobQueue(async()=>{const rows=await jobRead(),j=rows.find(x=>x.id===id);if(!j||j.state!=='queued')throw Error('只有尚未開始的任務可從此處取消；掃描中請至工作分頁結束掃描');jobChange(j,'cancelled');await jobWrite(rows);await jobNext(rows);return true;});}
 async function jobInterrupted(tabId,why){return jobQueue(async()=>{const rows=await jobRead(),j=rows.find(x=>x.tabId===tabId&&JOB_ACTIVE.has(x.state));if(j){jobChange(j,'interrupted',{error:why});await jobWrite(rows);await jobNext(rows);}});}
 async function jobWatch(){return jobQueue(async()=>{const rows=await jobRead();for(const j of rows.filter(x=>JOB_ACTIVE.has(x.state))){let tab;try{if(j.tabId!=null)tab=await chrome.tabs.get(j.tabId);}catch(_){}if(!tab||tab.discarded){jobChange(j,'interrupted',{error:'工作分頁已關閉或遭 Chrome 丟棄'});}else if(j.state==='opening'&&Date.now()-j.updatedAt>300000){jobChange(j,'failed',{error:'影片載入超過 5 分鐘，請檢查登入、廣告或網路'});}}await jobWrite(rows);await jobNext(rows);});}
-function jobArm(){void chrome.alarms.create(JOB_ALARM,{periodInMinutes:1}).catch(()=>{});}
+async function jobArm(){
+ if(!await chrome.alarms.get(JOB_ALARM))await chrome.alarms.create(JOB_ALARM,{periodInMinutes:1});
+}
 function jobStartup(){return jobQueue(async()=>{const rows=await jobRead();for(const j of rows){if(JOB_ACTIVE.has(j.state))jobChange(j,'interrupted',{error:'Chrome 或擴充套件已重新啟動；請重新提交',tabId:null});else if(JOB_FINAL.has(j.state))j.tabId=null;}await jobWrite(rows);await jobNext(rows);});}
-chrome.alarms.onAlarm.addListener(a=>{if(a.name===JOB_ALARM)void jobWatch().catch(()=>{});});
+chrome.alarms.onAlarm.addListener(a=>{if(a.name===JOB_ALARM)void jobWatch().catch(e=>console.error('Slides job watch',e));});
 chrome.tabs.onRemoved.addListener(id=>void jobInterrupted(id,'工作分頁已關閉').catch(()=>{}));
 chrome.tabs.onUpdated.addListener((id,change)=>{if(change.discarded)void jobInterrupted(id,'Chrome 已丟棄工作分頁').catch(()=>{});});
-chrome.runtime.onStartup.addListener(()=>{jobArm();void jobStartup().catch(()=>{});});
-chrome.runtime.onInstalled.addListener(()=>{jobArm();void jobStartup().catch(()=>{});});
+chrome.runtime.onStartup.addListener(()=>void jobStartup().catch(e=>console.error('Slides job startup',e)));
+chrome.runtime.onInstalled.addListener(()=>void jobStartup().catch(e=>console.error('Slides job startup',e)));

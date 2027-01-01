@@ -585,13 +585,13 @@
   let tourSeen=null;
   let togglePos={...PILL_HOME},fsPos={...FS_HOME},pillMini=false,normalMini=false;
   let autoExportTouched=false,autoChannels=new Set();
-  function syncAutoChannelUI(){
+  function syncAutoChannelUI(ch=channelInfoOf()){
     const chk=$('autoStartChannel'),lbl=$('autoStartChannelLabel');
     if(!chk||!lbl)return;
-    const ch=channelInfoOf();
     chk.disabled=!ch;
     chk.checked=!!(ch&&autoChannels.has(ch.key));
-    lbl.textContent=ch?`此頻道自動開始擷取（${ch.name}）`:'此頻道自動開始擷取';
+    const label=ch?`此頻道自動開始擷取（${ch.name}）`:'此頻道自動開始擷取';
+    if(lbl.textContent!==label)lbl.textContent=label;
   }
   async function toggleAutoChannel(enable){
     const ch=channelInfoOf();
@@ -1018,7 +1018,7 @@
     if(retired)return;
     const id=activeId();if(id===observed)return;observed=id;quickLivePending=null;showQuickLiveNotice('');hideCropEditor();hideCropPreview();
     if(running||starting)stop('切換影片，已停止擷取。舊資料可由選單匯出。');
-    $('panel').hidden=true;$('toggle').setAttribute('aria-expanded','false');
+    $('panel').hidden=true;syncPanelTimer();$('toggle').setAttribute('aria-expanded','false');
     $('scanReport').hidden=true;
     if(current)titles.leaving(current.id,current.title);
     if(id){if(!sessions.has(id))sessions.set(id,newSession(id,titleOf()||id));current=sessions.get(id);void titles.resolve(id);if(!current.loaded&&!current.loading)current.loadAttempted=false;}
@@ -1356,9 +1356,9 @@
   async function start(auto=false){hideCropEditor();if(running||starting||exporting||folderBusy)return;$('scanReport').hidden=true;route();if(folderBusy||(folderAccess&&!current?.loaded))return;const v=video();if(!v||!current||current.id!==activeId()||v.readyState<2||!v.videoWidth){if(!auto)status('請先播放影片，等待影片載入。');return;}if(ad()){if(!auto)status('廣告播放中，請稍後再開始。');return;}try{crop();}catch(e){if(!auto)status(e.message);return;}if(!current.frames.length)current.title=titleOf()||current.title||current.id;starting=true;const token=++generation;update();try{mode='direct';if($('forceTab').checked)mode='tab';else try{drawTest(v);}catch(_){mode='tab';}if(mode==='tab'){if(auto){current.autoStartSuppressed=true;starting=false;mode='';update();return;}hideCropPreview();if(!navigator.mediaDevices?.getDisplayMedia)throw Error('瀏覽器不支援分頁擷取。請使用桌面 Chrome 或 Edge。');status('請在分享視窗選「這個分頁」，不要選其他分頁或螢幕。');let handle=null;try{handle=crypto.randomUUID();navigator.mediaDevices.setCaptureHandleConfig({handle,exposeOrigin:false,permittedOrigins:[location.origin]});}catch(_){handle=null;}const s=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:'browser',frameRate:{ideal:5,max:10}},audio:false,preferCurrentTab:true,selfBrowserSurface:'include',surfaceSwitching:'exclude',monitorTypeSurfaces:'exclude'});if(token!==generation){s.getTracks().forEach(t=>t.stop());return;}stream=s;const track=s.getVideoTracks()[0];if(!track)throw Error('沒有取得視訊串流。');if(track.getSettings().displaySurface&&track.getSettings().displaySurface!=='browser')throw Error('請只選擇目前的 YouTube 分頁。');if(handle&&typeof track.getCaptureHandle==='function'){if(track.getCaptureHandle()?.handle!==handle)throw Error('不是目前的 YouTube 分頁，已停止以保護隱私。');verified=true;}captureVideo=document.createElement('video');captureVideo.muted=true;captureVideo.playsInline=true;captureVideo.srcObject=s;await captureVideo.play();if(token!==generation)return;track.addEventListener('ended',()=>{if(token===generation)stop('分頁分享已停止。');});}if(token!==generation)return;running=true;starting=false;lastTime=-1;lastTick=0;previous=null;status(mode==='direct'?'自動擷取中（直接讀取影片）。':`自動擷取中（分頁分享${verified?'，已確認目前分頁':''}）。請勿覆蓋或捲走影片。`);update();beginCaptureTimer();}catch(e){if(token===generation)stop(`無法開始：${e.message||e.name}`);}}
   function maybeAutoStart(){
     if(retired)return;
-    syncAutoChannelUI();
-    if(jobProbePending||assignedJob||quickLivePending)return;
     const ch=channelInfoOf();
+    syncAutoChannelUI(ch);
+    if(jobProbePending||assignedJob||quickLivePending)return;
     const shouldAuto=!!($('autoStartLive')?.checked||(ch&&autoChannels.has(ch.key)));
     if(!shouldAuto)return;
     if(running||starting||exporting||folderBusy>0||scan||historyView||jobsView)return;
@@ -2213,6 +2213,7 @@
     (document.head||document.documentElement).append(css);
     if(typeof MutationObserver==='function'){
       badgeObserver=new MutationObserver(records=>{
+        if(!retired&&!host.isConnected)syncPillMode();
         // No work for unindexed users. Ignore our own overlay mutations.
         if(!badgeRecords.size&&positiveHistoryCount===0)return;
         for(const m of records){
@@ -2242,7 +2243,7 @@
     });
     queueBadgeScan(document);
   }
-  $('tabCurrent').onclick=()=>setHistoryView(false);
+  $('tabCurrent').onclick=()=>{setHistoryView(false);onPageReady();};
   $('tabHistory').onclick=()=>setHistoryView(true);
   $('tabJobs').onclick=()=>{
     if(running||starting||exporting)return;
@@ -2275,7 +2276,7 @@
       await renderPanelJobs();
     }finally{btn.disabled=false;}
   };
-  const jobsTimer=setInterval(()=>void renderPanelJobs(),3000);
+
   $('historySearch').oninput=()=>{historyLimit=50;historyDirty=true;renderHistory();};
   $('historyMore').onclick=()=>{historyLimit+=50;renderHistory(true);};
   $('historyRefresh').onclick=()=>void refreshHistory(false);$('historyRebuild').onclick=()=>{if(confirm('完整修復會列出所有影片資料夾與 PNG 檔名，耗時較久。確定繼續？'))void refreshHistory(true);};
@@ -2289,6 +2290,8 @@
     const nextHidden=typeof forceOpen==='boolean'?!forceOpen:!collapsed&&!$('panel').hidden;
     if(!nextHidden&&collapsed)setPillMini(false);
     $('panel').hidden=nextHidden;
+    syncPanelTimer();
+    if(!nextHidden)syncAutoChannelUI();
     $('toggle').setAttribute('aria-expanded',String(!nextHidden));
     if(!nextHidden){
       showQuickLiveNotice('');
@@ -2550,9 +2553,63 @@
     else void snapNow();
   });
 
-  window.addEventListener('yt-navigate-finish',route);document.addEventListener('fullscreenchange',()=>{previous=null;syncPillMode();});window.addEventListener('pagehide',()=>{hideCropEditor();hideCropPreview();closeLightbox();stop();});window.addEventListener('beforeunload',e=>{if(folderPending||[...sessions.values()].some(s=>s.frames.some(f=>!f.saved))){e.preventDefault();e.returnValue='';}});// YouTube navigation events handle normal routes; a lightweight 3-second
-  // fallback repairs the host or missed navigation, without capture polling.
-  function repairRoute(){if(!host.isConnected)(document.body||document.documentElement).append(host);route();maybeAutoStart();maybeStartTour();}
+  document.addEventListener('fullscreenchange',()=>{previous=null;syncPillMode();});window.addEventListener('pagehide',()=>{hideCropEditor();hideCropPreview();closeLightbox();stop();});window.addEventListener('beforeunload',e=>{if(folderPending||[...sessions.values()].some(s=>s.frames.some(f=>!f.saved))){e.preventDefault();e.returnValue='';}});
+  // Playback and navigation wake idle tabs. Only visible controls need recurring status updates.
+  const pageEvents=new AbortController();
+  let panelTimer=null,readyTimer=null;
+  function syncPanelTimer(){
+    const visible=!retired&&!document.hidden&&!$('panel').hidden;
+    if(!visible){
+      clearInterval(panelTimer);
+      panelTimer=null;
+    }else if(panelTimer===null){
+      panelTimer=setInterval(()=>{
+        void pollCloudStatus();
+        if(jobsView)void renderPanelJobs();
+      },3000);
+    }
+  }
+  function refreshPage(){
+    if(retired)return;
+    if(!host.isConnected)syncPillMode();
+    route();
+    syncPanelTimer();
+    maybeAutoStart();
+    maybeStartTour();
+  }
+  function onPageReady(){
+    if(retired)return;
+    refreshPage();
+    clearTimeout(readyTimer);
+    // YouTube may attach channel metadata after playback starts, or keep playing across an ad.
+    function retryWhileWaiting(){
+      if(retired||!current||running||scan||current.autoStartSuppressed||historyView||jobsView)return;
+      if(location.pathname.startsWith('/shorts'))return;
+      if(!$('autoStartLive').checked&&!autoChannels.size)return;
+      const player=video();
+      if(!player||player.paused||player.ended)return;
+      if(!ad()&&(!autoChannels.size||channelInfoOf())&&!folderBusy&&!starting&&!exporting&&player.readyState>=2&&player.videoWidth)return;
+      readyTimer=setTimeout(()=>{
+        refreshPage();
+        retryWhileWaiting();
+      },3000);
+    }
+    retryWhileWaiting();
+  }
+  function watchPage(){
+    const options={capture:true,signal:pageEvents.signal};
+    for(const name of ['yt-navigate-finish','yt-page-data-updated','pageshow','popstate','hashchange']){
+      window.addEventListener(name,onPageReady,options);
+    }
+    for(const name of ['playing','loadeddata','canplay','pause','ended']){
+      document.addEventListener(name,event=>{
+        if(event.target===video())onPageReady();
+      },options);
+    }
+    document.addEventListener('visibilitychange',onPageReady,options);
+    document.addEventListener('fullscreenchange',onPageReady,options);
+    window.navigation?.addEventListener('currententrychange',()=>queueMicrotask(route),options);
+  }
   let captureTimer=null;
   function endCaptureTimer(){if(captureTimer!==null){clearInterval(captureTimer);captureTimer=null;}}
   function beginCaptureTimer(){
@@ -2565,11 +2622,15 @@
     // A page-created event must never stop a healthy capture.
     if(chrome.runtime?.id||retired)return;
     retired=true;
-    clearInterval(routeTimer);clearInterval(jobsTimer);
+    pageEvents.abort();clearTimeout(readyTimer);syncPanelTimer();
     badgeObserver?.disconnect();clearTimeout(badgeTimer);
     for(const anchor of badgeRecords.keys())removeBadge(anchor);
     stop();hideCropEditor();hideCropPreview();closeLightbox();endTour(false);
     host.remove();
   });
-  wireCropEditor();installBadgeLayer();syncPillMode();const jobPrefsReady=loadPrefs();void initializeHistory();const routeTimer=setInterval(()=>{repairRoute();void pollCloudStatus();},3000);route();update();const jobFolderReady=initFolder();void Promise.allSettled([jobPrefsReady,jobFolderReady]).then(probeCaptureJob);setTimeout(()=>{void quickHistorySync();},1400);
+  wireCropEditor();installBadgeLayer();syncPillMode();const jobPrefsReady=loadPrefs();void initializeHistory();watchPage();
+  route();update();
+  const jobFolderReady=initFolder();
+  void Promise.allSettled([jobPrefsReady,jobFolderReady]).then(probeCaptureJob).finally(onPageReady);
+  setTimeout(()=>{void quickHistorySync();},1400);
 })();

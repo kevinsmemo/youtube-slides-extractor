@@ -1,14 +1,4 @@
-# YouTube Slides Extractor — Chrome Extension v0.8.28
-
-## v0.8.28 — 更新後重新掛載
-- 擴充套件更新或 Chrome 啟動後，會在已開啟的 YouTube 分頁重新掛載面板，避免舊分頁失去連線。
-- 短暫的讀取失敗會重試；寫入不會自動重送。設定頁「進階」改為固定展開。測試：`node test-reconnect.cjs`。
-- 設定頁「檢查更新」與「下載 ZIP」改讀獨立 repo `kevinsmemo/youtube-slides-extractor`。
-
-## v0.8.27 — 公開單集補圖與會議擷取
-- 自用版新增視訊會議擷取頁，快捷鍵改為 `Alt+C` 截圖、`Alt+V` 開關面板，避免占用 Video Notebook 的 `Alt+S`。
-- 一般頁面也可把 Slides 按鈕收成小按鈕；Lightbox 左右鍵只切換投影片，不再帶動 YouTube 進度。
-- 游庭皓公開單集可依 Drive 交接檔開啟單集資料夾檢視權；索引寫入後會立刻處理有效請求。`.txt` 交接檔改以 `text/plain` 驗證。測試：`node test-daily-slides.cjs`、`node test-sync.cjs`。
+# YouTube Slides Extractor — Chrome Extension v0.8.17
 
 ## v0.8.17 — 新手操作導覽
 - 更新後第一次開啟 YouTube 影片時，以 7 個步驟標出開始擷取、面板、裁切與截圖、擷取方式、匯出、Google Drive 與分頁。可隨時略過，不會自動開始擷取，也不擋影片操作；全螢幕與背景擷取分頁不顯示。
